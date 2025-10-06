@@ -906,7 +906,7 @@ function has_unpushed_commits() {
 #
 # Checks if GPU devices exist on the host system
 function has_gpu_devices() {
-    local os_type=$(uname -s)
+    local -r os_type=$(uname -s)
 
     if [[ "$os_type" == "Darwin" ]]; then
         # macOS - check for Metal support (Apple Silicon or Intel with GPU)
@@ -928,7 +928,7 @@ function has_gpu_devices() {
 #
 # Returns a space-separated list of GPU device paths (Linux) or GPU info (macOS)
 function get_gpu_devices() {
-    local os_type=$(uname -s)
+    local -r os_type=$(uname -s)
 
     if [[ "$os_type" == "Darwin" ]]; then
         # macOS - return GPU chipset info
@@ -947,9 +947,9 @@ function get_gpu_info() {
 
     if [[ "$os_type" == "Darwin" ]]; then
         # macOS - get Metal version and GPU cores if available
-        local chipset=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Chipset Model:" | sed 's/.*Chipset Model: //')
-        local metal=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Metal Support:" | sed 's/.*Metal Support: //')
-        local cores=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Total Number of Cores:" | sed 's/.*Total Number of Cores: //')
+        local -r chipset=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Chipset Model:" | sed 's/.*Chipset Model: //')
+        local -r metal=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Metal Support:" | sed 's/.*Metal Support: //')
+        local -r cores=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Total Number of Cores:" | sed 's/.*Total Number of Cores: //')
 
         echo "${chipset}|${metal}|${cores}"
     fi
