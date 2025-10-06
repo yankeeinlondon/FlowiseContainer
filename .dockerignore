@@ -1,0 +1,10 @@
+**/node_modules
+
+# We need dist and build folders since we build locally before copying
+# dist
+# build
+# **/build
+# **/dist
+
+packages/server/.env
+packages/ui/.env

@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+
+# shellcheck source="./scripts/utils.sh"
+source "${SCRIPT_DIR}/scripts/utils.sh"
+
+function stop_flowise() {
+    local -r manager="$(get_manager)"
+    setup_colors
+
+    log ""
+    log "      ${BOLD}${BLUE}Stop Flowise Container${RESET}"
+    log "----------------------------------"
+    log ""
+
+    # Check if container exists
+    if [[ ${manager} == "Podman" ]]; then
+        if ! podman container inspect flowise >/dev/null 2>&1; then
+            log "- no ${BLUE}Flowise${RESET} container found"
+            log ""
+            exit 0
+        fi
+
+        # Check if it's running
+        if podman ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+            log "- stopping ${BLUE}Flowise${RESET} container"
+            podman stop flowise >/dev/null 2>&1 || error "Failed to stop container"
+            log "- ${GREEN}Flowise${RESET} container stopped"
+        else
+            log "- ${BLUE}Flowise${RESET} container is not running"
+        fi
+
+    elif [[ ${manager} == "Docker" ]]; then
+        if ! docker container inspect flowise >/dev/null 2>&1; then
+            log "- no ${BLUE}Flowise${RESET} container found"
+            log ""
+            exit 0
+        fi
+
+        # Check if it's running
+        if docker ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+            log "- stopping ${BLUE}Flowise${RESET} container"
+            docker stop flowise >/dev/null 2>&1 || error "Failed to stop container"
+            log "- ${GREEN}Flowise${RESET} container stopped"
+        else
+            log "- ${BLUE}Flowise${RESET} container is not running"
+        fi
+    fi
+
+    log ""
+}
+
+if [[ "$(get_manager)" == "none" ]]; then
+    error "neither ${BOLD}podman${RESET} or ${BOLD}docker${RESET} were found on the system!"
+fi
+
+stop_flowise

@@ -22,11 +22,11 @@ If you explicitly want to _re-build_ the Flowise container image you can run `./
 
 ### State
 
-All state which **Flowise** stores should be mounted to a local volume. By default this is "~/${HOME}/.config/flowise" but you can modify this by setting the VOLUME environment variable.
+All state which **Flowise** stores should be mounted to a local volume. By default this is "~/${HOME}/.flowise" but you can modify this by setting the VOLUME environment variable.
 
 ### Port
 
-By default the service will expose port `8075` on the local machine but you can control this by setting the PORT environment variable.
+By default the service will expose port `3075` on the local machine but you can control this by setting the PORT environment variable.
 
 ### Example
 

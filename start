@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PORT=${PORT:-3000}
+PORT=${PORT:-3075}
 VOLUME=${VOLUME:-${HOME}/.flowise}
 
 
@@ -11,26 +11,26 @@ source "${SCRIPT_DIR}/scripts/utils.sh"
 
 function update_repo() {
     log "- pulling latest repo updates"
-    cd "${SCRIPT_DIR}/Flowise" || error "Unable to move into Flowise repo directory"
+    cd "${SCRIPT_DIR}/Flowise" >/dev/null || error "Unable to move into Flowise repo directory"
 
     local -r remove_cmd="rm -rf ${DIM}${SCRIPT_DIR}${RESET}/Flowise\n\n"
 
     if has_uncommitted_changes; then
         (
-            cd - || echo "";
+            cd - >/dev/null || echo "";
             error "The ${BLUE}Flowise${RESET} repo has uncommitted changes; this is not expected! Remove the Flowise directory and re-run the script.\n\n\t\t${remove_cmd}$(git status)"
         )
     fi
 
     if has_unpushed_commits; then
         (
-            cd - || echo "";
+            cd - >/dev/null|| echo "";
             error "The ${BLUE}Flowise${RESET} repo has un-pushed changes; this is not expected! Remove the Flowise directory and re-run the script.\n\n\t\t${remove_cmd}$(git status)"
         )
     fi
 
     git pull >/dev/null 2>/dev/null || (
-        cd - || echo "";
+        cd - >/dev/null || echo "";
         error "problems pulling updates to repo!"
     )
     log "- repo is fully up-to-date"
@@ -122,6 +122,40 @@ function start_image() {
     local -r manager="$(get_manager)"
     setup_colors
 
+    # Build GPU device flags if available
+    local gpu_flags=""
+    local os_type=$(uname -s)
+
+    if has_gpu_devices; then
+        if [[ "$os_type" == "Darwin" ]]; then
+            # macOS - GPU passthrough not supported in containers (runs in VM)
+            local gpu_name=$(get_gpu_devices)
+            log "- detected host GPU: ${BLUE}${gpu_name}${RESET}"
+            log "  ${DIM}(Note: macOS containers run in VM, GPU passthrough limited)${RESET}"
+        else
+            # Linux - pass GPU devices to container
+            local gpu_devices=$(get_gpu_devices)
+            log "- detected GPU devices, enabling GPU passthrough"
+
+            if [[ "$manager" == "Podman" ]]; then
+                # Add each GPU device
+                for device in $gpu_devices; do
+                    gpu_flags="${gpu_flags} --device ${device}"
+                done
+            elif [[ "$manager" == "Docker" ]]; then
+                # Docker with nvidia-container-toolkit
+                if docker info 2>/dev/null | grep -q "Runtimes.*nvidia"; then
+                    gpu_flags="--gpus all"
+                else
+                    # Fallback: manually pass devices
+                    for device in $gpu_devices; do
+                        gpu_flags="${gpu_flags} --device ${device}"
+                    done
+                fi
+            fi
+        fi
+    fi
+
     if [[ "$manager" == "Podman" ]]; then
         # Check if container already exists
         if podman container inspect flowise >/dev/null 2>&1; then
@@ -137,9 +171,10 @@ function start_image() {
         fi
 
         log "- starting ${BLUE}Flowise${RESET} container on port ${BOLD}${PORT}${RESET}"
-        stderr=$(podman run -d --name flowise -p "${PORT}:3000" -v "${VOLUME}:/root/.flowise" flowise:latest 2>&1) \
+        # shellcheck disable=SC2086
+        stderr=$(podman run -d --name flowise -p "${PORT}:3000" -v "${VOLUME}:/root/.flowise" ${gpu_flags} flowise:latest 2>&1) \
         || error "
-        Problems running container image using the command:\n\t${DIM}podman run -d --name flowise -p ${PORT}:3000 -v ${VOLUME}:/root/.flowise flowise:latest${RESET}
+        Problems running container image using the command:\n\t${DIM}podman run -d --name flowise -p ${PORT}:3000 -v ${VOLUME}:/root/.flowise ${gpu_flags} flowise:latest${RESET}
 
         ${BOLD}Error Message:${RESET}
         ${stderr}
@@ -160,9 +195,10 @@ function start_image() {
         fi
 
         log "- starting ${BLUE}Flowise${RESET} container on port ${BOLD}${PORT}${RESET}"
-        stderr=$(docker run -d --name flowise -p "${PORT}:3000" -v "${VOLUME}:/root/.flowise" flowise:latest 2>&1) \
+        # shellcheck disable=SC2086
+        stderr=$(docker run -d --name flowise -p "${PORT}:3000" -v "${VOLUME}:/root/.flowise" ${gpu_flags} flowise:latest 2>&1) \
         || error "
-        Problems running container image using the command:\n\t${DIM}docker run -d --name flowise -p ${PORT}:3000 -v ${VOLUME}:/root/.flowise flowise:latest${RESET}
+        Problems running container image using the command:\n\t${DIM}docker run -d --name flowise -p ${PORT}:3000 -v ${VOLUME}:/root/.flowise ${gpu_flags} flowise:latest${RESET}
 
         ${BOLD}Error Message:${RESET}
         ${stderr}
@@ -221,9 +257,7 @@ function start() {
 
 
 if [[ "$(get_manager)" == "none" ]]; then
-    log "$(red_backed " ERROR: " "neither ${BOLD}podman${RESET} or ${BOLD}docker${RESET} were found on the system!")"
-    log ""
-    exit 1
+    error "neither ${BOLD}podman${RESET} or ${BOLD}docker${RESET} were found on the system!"
 fi
 
 if [[ "$1" == "--clear" ]]; then 

@@ -1,0 +1,197 @@
+#!/usr/bin/env bash
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PORT=${PORT:-3075}
+
+# shellcheck source="./scripts/utils.sh"
+source "${SCRIPT_DIR}/scripts/utils.sh"
+
+function show_status() {
+    local -r manager="$(get_manager)"
+    setup_colors
+
+    log ""
+    log "      ${BOLD}${BLUE}Flowise Container Status${RESET}"
+    log "----------------------------------"
+    log ""
+
+    # Check if image exists
+    if has_flowise_image; then
+        log "${GREEN}✓${RESET} ${BLUE}Flowise${RESET} image exists"
+
+        # Get image details
+        if [[ ${manager} == "Podman" ]]; then
+            local image_created=$(podman inspect flowise:latest --format '{{.Created}}' 2>/dev/null | cut -d'T' -f1)
+            local image_size=$(podman inspect flowise:latest --format '{{.Size}}' 2>/dev/null | awk '{printf "%.1f MB", $1/1024/1024}')
+            log "  ${DIM}Created: ${image_created}${RESET}"
+            log "  ${DIM}Size: ${image_size}${RESET}"
+        elif [[ ${manager} == "Docker" ]]; then
+            local image_created=$(docker inspect flowise:latest --format '{{.Created}}' 2>/dev/null | cut -d'T' -f1)
+            local image_size=$(docker inspect flowise:latest --format '{{.Size}}' 2>/dev/null | awk '{printf "%.1f MB", $1/1024/1024}')
+            log "  ${DIM}Created: ${image_created}${RESET}"
+            log "  ${DIM}Size: ${image_size}${RESET}"
+        fi
+    else
+        log "${RED}✗${RESET} ${BLUE}Flowise${RESET} image not found"
+        log "  ${DIM}Run ${BOLD}./start${RESET}${DIM} to build and start${RESET}"
+    fi
+
+    log ""
+
+    # Check container status
+    if [[ ${manager} == "Podman" ]]; then
+        if podman container inspect flowise >/dev/null 2>&1; then
+            # Container exists
+            if podman ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+                # Container is running
+                log "${GREEN}✓${RESET} ${BLUE}Flowise${RESET} container is ${GREEN}running${RESET}"
+
+                local container_id=$(podman ps --filter "name=flowise" --format "{{.ID}}")
+                local uptime=$(podman ps --filter "name=flowise" --format "{{.Status}}")
+                local port=$(podman ps --filter "name=flowise" --format "{{.Ports}}")
+
+                log "  ${DIM}Container ID: ${container_id}${RESET}"
+                log "  ${DIM}Uptime: ${uptime}${RESET}"
+                log "  ${DIM}Ports: ${port}${RESET}"
+                log "  ${BOLD}${GREEN}URL: http://localhost:${PORT}${RESET}"
+
+                # Show resource usage
+                local stats=$(podman stats --no-stream --format "{{.CPUPerc}} {{.MemUsage}}" flowise 2>/dev/null)
+                if [[ -n "$stats" ]]; then
+                    local cpu=$(echo "$stats" | awk '{print $1}')
+                    local mem=$(echo "$stats" | awk '{print $2, $3, $4}')
+                    log "  ${DIM}CPU: ${cpu}${RESET}"
+                    log "  ${DIM}Memory: ${mem}${RESET}"
+                fi
+            else
+                # Container exists but not running
+                log "${YELLOW}⚠${RESET} ${BLUE}Flowise${RESET} container exists but is ${YELLOW}stopped${RESET}"
+                log "  ${DIM}Run ${BOLD}./start${RESET}${DIM} to start it${RESET}"
+            fi
+        else
+            log "${RED}✗${RESET} ${BLUE}Flowise${RESET} container not found"
+            if has_flowise_image; then
+                log "  ${DIM}Run ${BOLD}./start${RESET}${DIM} to create and start container${RESET}"
+            fi
+        fi
+
+    elif [[ ${manager} == "Docker" ]]; then
+        if docker container inspect flowise >/dev/null 2>&1; then
+            # Container exists
+            if docker ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+                # Container is running
+                log "${GREEN}✓${RESET} ${BLUE}Flowise${RESET} container is ${GREEN}running${RESET}"
+
+                local container_id=$(docker ps --filter "name=flowise" --format "{{.ID}}")
+                local uptime=$(docker ps --filter "name=flowise" --format "{{.Status}}")
+                local port=$(docker ps --filter "name=flowise" --format "{{.Ports}}")
+
+                log "  ${DIM}Container ID: ${container_id}${RESET}"
+                log "  ${DIM}Uptime: ${uptime}${RESET}"
+                log "  ${DIM}Ports: ${port}${RESET}"
+                log "  ${BOLD}${GREEN}URL: http://localhost:${PORT}${RESET}"
+
+                # Show resource usage
+                local stats=$(docker stats --no-stream --format "{{.CPUPerc}} {{.MemUsage}}" flowise 2>/dev/null)
+                if [[ -n "$stats" ]]; then
+                    local cpu=$(echo "$stats" | awk '{print $1}')
+                    local mem=$(echo "$stats" | awk '{print $2, $3, $4}')
+                    log "  ${DIM}CPU: ${cpu}${RESET}"
+                    log "  ${DIM}Memory: ${mem}${RESET}"
+                fi
+            else
+                # Container exists but not running
+                log "${YELLOW}⚠${RESET} ${BLUE}Flowise${RESET} container exists but is ${YELLOW}stopped${RESET}"
+                log "  ${DIM}Run ${BOLD}./start${RESET}${DIM} to start it${RESET}"
+            fi
+        else
+            log "${RED}✗${RESET} ${BLUE}Flowise${RESET} container not found"
+            if has_flowise_image; then
+                log "  ${DIM}Run ${BOLD}./start${RESET}${DIM} to create and start container${RESET}"
+            fi
+        fi
+    fi
+
+    log ""
+
+    # GPU Information
+    log "${BOLD}GPU Access:${RESET}"
+    if has_gpu_devices; then
+        local os_type=$(uname -s)
+
+        if [[ "$os_type" == "Darwin" ]]; then
+            # macOS - show GPU chipset and Metal info
+            local gpu_info=$(get_gpu_info)
+            local chipset=$(echo "$gpu_info" | cut -d'|' -f1)
+            local metal=$(echo "$gpu_info" | cut -d'|' -f2)
+            local cores=$(echo "$gpu_info" | cut -d'|' -f3)
+
+            log "  ${GREEN}✓${RESET} Host GPU: ${chipset}"
+            if [[ -n "$metal" ]]; then
+                log "    ${DIM}${metal}${RESET}"
+            fi
+            if [[ -n "$cores" ]]; then
+                log "    ${DIM}${cores} GPU cores${RESET}"
+            fi
+
+            # Note about macOS container GPU limitations
+            log "  ${YELLOW}⚠${RESET} Note: macOS containers have limited GPU passthrough"
+            log "    ${DIM}Podman/Docker on macOS runs in a VM${RESET}"
+            log "    ${DIM}Full Metal acceleration not available in containers${RESET}"
+        else
+            # Linux - show device paths
+            local gpu_devices=$(get_gpu_devices)
+            local device_count=$(echo "$gpu_devices" | wc -w | tr -d ' ')
+            log "  ${GREEN}✓${RESET} Host has GPU devices (${device_count} found)"
+
+            # List devices
+            for device in $gpu_devices; do
+                log "    ${DIM}${device}${RESET}"
+            done
+
+            # Check if container has GPU access (only if running)
+            if [[ ${manager} == "Podman" ]]; then
+                if podman ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+                    if check_container_gpu flowise; then
+                        log "  ${GREEN}✓${RESET} Container has GPU access"
+                    else
+                        log "  ${YELLOW}⚠${RESET} Container running but no GPU devices mounted"
+                        log "    ${DIM}Restart container to enable GPU passthrough${RESET}"
+                    fi
+                fi
+            elif [[ ${manager} == "Docker" ]]; then
+                if docker ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+                    if check_container_gpu flowise; then
+                        log "  ${GREEN}✓${RESET} Container has GPU access"
+                    else
+                        log "  ${YELLOW}⚠${RESET} Container running but no GPU devices mounted"
+                        log "    ${DIM}Restart container to enable GPU passthrough${RESET}"
+                    fi
+                fi
+            fi
+        fi
+    else
+        log "  ${YELLOW}⚠${RESET} No GPU devices detected on host"
+        log "    ${DIM}GPU acceleration not available${RESET}"
+    fi
+
+    log ""
+    log "${DIM}Container Manager: ${BLUE}${manager}${RESET}"
+
+    # Check if Flowise repo exists
+    if dir_exists "${SCRIPT_DIR}/Flowise"; then
+        cd "${SCRIPT_DIR}/Flowise" || return
+        local branch=$(git branch --show-current 2>/dev/null)
+        local commit=$(git rev-parse --short HEAD 2>/dev/null)
+        log "${DIM}Flowise Repo: ${branch} (${commit})${RESET}"
+        cd - >/dev/null || return
+    fi
+
+    log ""
+}
+
+if [[ "$(get_manager)" == "none" ]]; then
+    error "neither ${BOLD}podman${RESET} or ${BOLD}docker${RESET} were found on the system!"
+fi
+
+show_status

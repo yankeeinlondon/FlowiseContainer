@@ -901,3 +901,72 @@ function has_unpushed_commits() {
         return 1
     fi
 }
+
+# has_gpu_devices
+#
+# Checks if GPU devices exist on the host system
+function has_gpu_devices() {
+    local os_type=$(uname -s)
+
+    if [[ "$os_type" == "Darwin" ]]; then
+        # macOS - check for Metal support (Apple Silicon or Intel with GPU)
+        if system_profiler SPDisplaysDataType 2>/dev/null | grep -q "Metal"; then
+            debug "has_gpu_devices" "GPU detected on macOS (Metal support)"
+            return 0
+        fi
+    elif [ -d "/dev/dri" ]; then
+        # Linux - check for DRI devices
+        debug "has_gpu_devices" "GPU devices found in /dev/dri"
+        return 0
+    fi
+
+    debug "has_gpu_devices" "No GPU devices found"
+    return 1
+}
+
+# get_gpu_devices
+#
+# Returns a space-separated list of GPU device paths (Linux) or GPU info (macOS)
+function get_gpu_devices() {
+    local os_type=$(uname -s)
+
+    if [[ "$os_type" == "Darwin" ]]; then
+        # macOS - return GPU chipset info
+        system_profiler SPDisplaysDataType 2>/dev/null | grep "Chipset Model:" | sed 's/.*Chipset Model: //' | head -1
+    elif [ -d "/dev/dri" ]; then
+        # Linux - return device paths
+        find /dev/dri -type c 2>/dev/null | tr '\n' ' '
+    fi
+}
+
+# get_gpu_info
+#
+# Returns detailed GPU information
+function get_gpu_info() {
+    local os_type=$(uname -s)
+
+    if [[ "$os_type" == "Darwin" ]]; then
+        # macOS - get Metal version and GPU cores if available
+        local chipset=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Chipset Model:" | sed 's/.*Chipset Model: //')
+        local metal=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Metal Support:" | sed 's/.*Metal Support: //')
+        local cores=$(system_profiler SPDisplaysDataType 2>/dev/null | grep "Total Number of Cores:" | sed 's/.*Total Number of Cores: //')
+
+        echo "${chipset}|${metal}|${cores}"
+    fi
+}
+
+# check_container_gpu <container_name>
+#
+# Checks if a running container has GPU devices mounted
+function check_container_gpu() {
+    local -r container_name="${1:-flowise}"
+    local -r manager="$(get_manager)"
+
+    if [[ ${manager} == "Podman" ]]; then
+        podman exec "${container_name}" ls /dev/dri >/dev/null 2>&1
+    elif [[ ${manager} == "Docker" ]]; then
+        docker exec "${container_name}" ls /dev/dri >/dev/null 2>&1
+    else
+        return 1
+    fi
+}
