@@ -1,0 +1,235 @@
+#!/usr/bin/env bash
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PORT=${PORT:-3000}
+VOLUME=${VOLUME:-${HOME}/.flowise}
+
+
+# shellcheck source="./scripts/utils.sh"
+source "${SCRIPT_DIR}/scripts/utils.sh"
+
+
+function update_repo() {
+    log "- pulling latest repo updates"
+    cd "${SCRIPT_DIR}/Flowise" || error "Unable to move into Flowise repo directory"
+
+    local -r remove_cmd="rm -rf ${DIM}${SCRIPT_DIR}${RESET}/Flowise\n\n"
+
+    if has_uncommitted_changes; then
+        (
+            cd - || echo "";
+            error "The ${BLUE}Flowise${RESET} repo has uncommitted changes; this is not expected! Remove the Flowise directory and re-run the script.\n\n\t\t${remove_cmd}$(git status)"
+        )
+    fi
+
+    if has_unpushed_commits; then
+        (
+            cd - || echo "";
+            error "The ${BLUE}Flowise${RESET} repo has un-pushed changes; this is not expected! Remove the Flowise directory and re-run the script.\n\n\t\t${remove_cmd}$(git status)"
+        )
+    fi
+
+    git pull >/dev/null 2>/dev/null || (
+        cd - || echo "";
+        error "problems pulling updates to repo!"
+    )
+    log "- repo is fully up-to-date"
+
+    cd - || return 0
+}
+
+# refresh_repo
+#
+# removes the subdirectory Flowise if it exists
+# and in either case clone's Flowise so that we 
+# have have the latest and greatest variant in 
+# the Flowise subdirectory.
+function ensure_repo() {
+    setup_colors
+
+    if dir_exists "${SCRIPT_DIR}/Flowise"; then 
+
+        log "- ${BLUE}Flowise${RESET} repo was already checked out; we will try to update it"
+
+        update_repo
+    else
+        log "- cloning ${BLUE}Flowise${RESET} repo"
+        git clone https://github.com/FlowiseAI/Flowise.git >/dev/null 2>/dev/null || error "failed to clone repo: ${DIM}git clone https://github.com/FlowiseAI/Flowise.git${RESET}"
+
+        log "- ${ITALIC}cloned${RESET} latest version of Flowise repo into ${BLUE}./Flowise${RESET} subdirectory"
+    fi 
+}
+
+function build_image() {
+    local -r manager="$(get_manager)"
+    setup_colors
+    
+    log "- building ${ITALIC}container image${RESET} for ${BOLD}${BLUE}Flowise${RESET} with ${BOLD}${BLUE}${manager}${RESET}"
+    log ""
+
+    cd "${SCRIPT_DIR}" >/dev/null || ( error "Unable to move into repo's root directory! Exiting ..."; )
+
+    if [[ "$manager" == "Podman" ]]; then
+        podman build --platform linux/arm64 -t flowise:latest . || error "Failed to build Podman container!" 
+    elif [[ "$manager" == "Docker" ]]; then 
+        docker build --no-cache -t flowise:latest . || error "Failed to build Docker container!"
+    fi
+
+    cd - >/dev/null || exit 0 # return to original directory
+}
+
+function build_assets_locally() {
+    cd "${SCRIPT_DIR}/Flowise" >/dev/null || ( echo "No Flowise subdirectory found! Exiting ..."; exit 1 )
+    log "- installing pnpm dependencies"
+    pnpm install >/dev/null 2>/dev/null || error "Unable to install dependencies with pnpm!"
+    log "- building JS/TS assets locally"
+    log ""
+    sleep 2
+    pnpm build || error "failed to build JS/TS assets locally!"
+    log ""
+    log "- pnpm built JS/TS assets locally"
+}
+
+function images_running_flowise() {
+    local -r manager="$(get_manager)"
+
+    if [[ ${manager} == "Podman" ]]; then
+        podman ps -a --filter "ancestor=flowise:latest" --format "{{.ID}}"
+    elif [[ ${manager} == "Docker" ]]; then
+        docker ps -a --filter "ancestor=flowise:latest" --format "{{.ID}}"
+    fi
+}
+
+function remove_flowise_containers() {
+    local -r manager="$(get_manager)"
+    local container_ids
+
+    container_ids=$(images_running_flowise)
+
+    if [[ -n "$container_ids" ]]; then
+        setup_colors
+        log "- removing existing ${BLUE}Flowise${RESET} containers"
+
+        if [[ ${manager} == "Podman" ]]; then
+            echo "$container_ids" | xargs -r podman rm -f >/dev/null 2>&1
+        elif [[ ${manager} == "Docker" ]]; then
+            echo "$container_ids" | xargs -r docker rm -f >/dev/null 2>&1
+        fi
+    fi
+}
+
+function start_image() {
+    local -r manager="$(get_manager)"
+    setup_colors
+
+    if [[ "$manager" == "Podman" ]]; then
+        # Check if container already exists
+        if podman container inspect flowise >/dev/null 2>&1; then
+            # Container exists - check if it's running
+            if podman ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+                log "- ${BLUE}Flowise${RESET} container is already running"
+                log "- access it at: ${BOLD}http://localhost:${PORT}${RESET}"
+                return 0
+            else
+                log "- removing stopped ${BLUE}Flowise${RESET} container"
+                podman rm flowise >/dev/null 2>&1
+            fi
+        fi
+
+        log "- starting ${BLUE}Flowise${RESET} container on port ${BOLD}${PORT}${RESET}"
+        stderr=$(podman run -d --name flowise -p "${PORT}:3000" -v "${VOLUME}:/root/.flowise" flowise:latest 2>&1) \
+        || error "
+        Problems running container image using the command:\n\t${DIM}podman run -d --name flowise -p ${PORT}:3000 -v ${VOLUME}:/root/.flowise flowise:latest${RESET}
+
+        ${BOLD}Error Message:${RESET}
+        ${stderr}
+        "
+        log "- ${GREEN}Flowise${RESET} is now running at: ${BOLD}http://localhost:${PORT}${RESET}"
+    elif [[ "$manager" == "Docker" ]]; then
+        # Check if container already exists
+        if docker container inspect flowise >/dev/null 2>&1; then
+            # Container exists - check if it's running
+            if docker ps --filter "name=flowise" --format "{{.Names}}" | grep -q "^flowise$"; then
+                log "- ${BLUE}Flowise${RESET} container is already running"
+                log "- access it at: ${BOLD}http://localhost:${PORT}${RESET}"
+                return 0
+            else
+                log "- removing stopped ${BLUE}Flowise${RESET} container"
+                docker rm flowise >/dev/null 2>&1
+            fi
+        fi
+
+        log "- starting ${BLUE}Flowise${RESET} container on port ${BOLD}${PORT}${RESET}"
+        stderr=$(docker run -d --name flowise -p "${PORT}:3000" -v "${VOLUME}:/root/.flowise" flowise:latest 2>&1) \
+        || error "
+        Problems running container image using the command:\n\t${DIM}docker run -d --name flowise -p ${PORT}:3000 -v ${VOLUME}:/root/.flowise flowise:latest${RESET}
+
+        ${BOLD}Error Message:${RESET}
+        ${stderr}
+        "
+        log "- ${GREEN}Flowise${RESET} is now running at: ${BOLD}http://localhost:${PORT}${RESET}"
+    fi
+}
+
+function cleanup() {
+    local -r manager="$(get_manager)"
+    setup_colors
+    log ""
+    log "- clearing out all ${BLUE}Flowise${RESET} containers and images from ${BLUE}${manager}${RESET}"
+
+    remove_flowise_containers
+
+    if has_flowise_image; then
+        log "- removing ${BLUE}Flowise${RESET} image"
+        if [[ ${manager} == "Podman" ]]; then
+            podman rmi flowise:latest >/dev/null 2>&1 || error "Failed to remove Flowise image"
+        elif [[ ${manager} == "Docker" ]]; then
+            docker rmi flowise:latest >/dev/null 2>&1 || error "Failed to remove Flowise image"
+        fi
+        log "- ${GREEN}cleanup complete${RESET}"
+    else
+        log "- no ${BLUE}Flowise${RESET} image found to remove"
+    fi
+    log ""
+}
+
+function start() {
+    local -r manager="$(get_manager)"
+    setup_colors
+    log ""
+    log "      ${BOLD}${BLUE}Containerized Flowise${RESET}"
+    log "----------------------------------"
+    log ""
+    log "- using ${BLUE}${manager}${RESET} to ${ITALIC}create${RESET} and ${ITALIC}run${RESET} containers"
+
+    ensure_repo || error "Problems encountered trying to ensure the Repo was up-to-date"
+
+    if ! has_flowise_image; then
+        log "- will now attempt to build the ${BLUE}Flowise${RESET} image using ${BLUE}${manager}${RESET}"
+        log ""
+        build_assets_locally || error "Problems building JS/TS assets locally"
+        build_image || error "Problems building the Dockerfile image"
+    else
+        log "- ${BLUE}Flowise${RESET} container image for ${manager} already built."
+        log "  ${DIM}if you want to rebuild the image then remove it with the command:${RESET}"
+        log "    $(lc "${manager}") rmi flowise:latest"
+        log "  ${DIM}and then re-run the ${BOLD}${GREEN}start${RESET} script${RESET}"
+    fi
+
+    start_image
+}
+
+
+if [[ "$(get_manager)" == "none" ]]; then
+    log "$(red_backed " ERROR: " "neither ${BOLD}podman${RESET} or ${BOLD}docker${RESET} were found on the system!")"
+    log ""
+    exit 1
+fi
+
+if [[ "$1" == "--clear" ]]; then 
+    cleanup
+else
+    echo "params: ${*}"
+fi
+
+start

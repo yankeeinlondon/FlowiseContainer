@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+
+# Build with:  podman build --platform linux/arm64 -t flowise:latest .
+# Run with:    podman run -d -p 3000:3000 -v ~/.flowise:/root/.flowise \
+#                 -e DATABASE_PATH=/root/.flowise --name flowise flowise
+
+FROM node:20-bookworm-slim
+
+ENV DEBIAN_FRONTEND=noninteractive
+# Increase V8 heap (adjust as needed)
+ENV NODE_OPTIONS=--max-old-space-size=8192
+
+# (A) Vulkan userspace + tools for GPU forwarding in Podman (virtio/venus)
+#     libvulkan1 -> Vulkan loader
+#     mesa-vulkan-drivers -> includes virtio/venus ICD
+#     vulkan-tools -> gives us vulkaninfo to test inside the container
+# (B) Chromium & fonts for puppeteer/pdf, curl for health checks
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libvulkan1 mesa-vulkan-drivers vulkan-tools \
+    chromium \
+    fonts-liberation fonts-noto fonts-noto-color-emoji \
+    ca-certificates curl \
+    python3 make g++ \
+  && rm -rf /var/lib/apt/lists/*
+
+# Puppeteer will use the system Chromium we installed
+ENV PUPPETEER_SKIP_DOWNLOAD=true
+ENV PUPPETEER_EXECUTABLE_PATH=/usr/bin/chromium-browser
+ENV NODE_OPTIONS=--max-old-space-size=8192
+
+# Use pnpm (Flowise uses pnpm)
+RUN corepack enable && corepack prepare pnpm@latest --activate
+
+WORKDIR /usr/src
+
+# Copy manifest first for better layer caching
+COPY package.json pnpm-lock.yaml* ./
+COPY scripts/* ./scripts 
+
+# Install deps (no scripts for speed/consistency; enable if needed)
+RUN pnpm install --frozen-lockfile
+
+# Now copy the rest of the source
+COPY ./Flowise .
+
+# Build Flowise
+RUN ./scripts/approve.sh
+RUN pnpm build
+
+EXPOSE 3000
+CMD ["pnpm", "start"]
+
